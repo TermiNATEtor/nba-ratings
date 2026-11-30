@@ -757,7 +757,7 @@ def build_schedule(today, cache):
 
 
 def fetch_boxscore(event_id):
-    """{player id: [min, pts, reb, ast, stl, blk, tov]} for one finished game."""
+    """{player id: [min, pts, reb, ast, stl, blk, tov, 3pm, team]} for one finished game."""
     data = _get_json(ESPN_SITE + "/summary", {"event": event_id})
     lines = {}
     for team in (data.get("boxscore") or {}).get("players", []):
@@ -767,6 +767,8 @@ def fetch_boxscore(event_id):
                 labels[labels.index("TOV")] = "TO"
             idx = {k: (labels.index(k) if k in labels else None)
                    for k in ("MIN", "PTS", "REB", "AST", "STL", "BLK", "TO")}
+            i3 = labels.index("3PT") if "3PT" in labels else None
+            team_abbr = (team.get("team") or {}).get("abbreviation") or ""
             if idx["MIN"] is None or idx["PTS"] is None:
                 raise ValueError(f"unexpected box score columns: {labels}")
             for a in block.get("athletes", []):
@@ -783,8 +785,16 @@ def fetch_boxscore(event_id):
                     return float(m.group()) if m else 0.0
 
                 if num("MIN") > 0:
-                    lines[str(pid)] = [num(k) for k in ("MIN", "PTS", "REB", "AST", "STL", "BLK", "TO")]
+                    made3 = 0.0
+                    if i3 is not None and i3 < len(stats):
+                        m3 = re.match(r"(\d+)-", str(stats[i3]))
+                        made3 = float(m3.group(1)) if m3 else 0.0
+                    lines[str(pid)] = [num(k) for k in ("MIN", "PTS", "REB", "AST", "STL", "BLK", "TO")] + [made3, team_abbr]
     return lines
+
+
+def _matchup(ev):
+    return [{"t": c["t"], "s": c.get("sc"), "h": 1 if c["h"] else 0} for c in ev.get("comps", [])]
 
 
 def update_games(today, cache):
@@ -806,10 +816,26 @@ def update_games(today, cache):
                 first_error = first_error or e
                 continue
             if lines:
-                games[ev["id"]] = {"d": day.isoformat(), "p": lines}
+                games[ev["id"]] = {"d": day.isoformat(), "p": lines, "m": _matchup(ev)}
                 new += 1
             time.sleep(0.25)
         day += timedelta(days=1)
+    # games saved by an older version: add the matchup and each player's team (one time)
+    old = [gid for gid, g in games.items()
+           if "m" not in g or (g["p"] and len(next(iter(g["p"].values()))) < 9)]
+    for gid in old[:400]:
+        g = games[gid]
+        try:
+            ev = next((e for e in fetch_events(date.fromisoformat(g["d"]), cache) if e["id"] == gid), None)
+            lines = fetch_boxscore(gid)
+        except Exception as e:
+            first_error = first_error or e
+            continue
+        if lines:
+            g["p"] = lines
+        if ev:
+            g["m"] = _matchup(ev)
+        time.sleep(0.25)
     update_tally(games)   # count every saved game before the old ones are dropped
     cutoff = (today - timedelta(days=GAMES_KEEP_DAYS)).isoformat()
     games = {k: v for k, v in games.items() if v["d"] >= cutoff}
@@ -831,7 +857,7 @@ def update_tally(games):
         if gid in seen:
             continue
         for pid, line in g["p"].items():
-            _mins, pts, reb, ast, stl, blk, _tov = line
+            _mins, pts, reb, ast, stl, blk, _tov = line[:7]
             big = sum(1 for v in (pts, reb, ast, stl, blk) if v >= 10)
             rec = tally.setdefault(pid, [0, 0])
             if big >= 2:
@@ -851,6 +877,30 @@ def attach_double_doubles(df, tally):
     df["DD"] = df["PLAYER_ID"].map(lambda i: tally.get(str(i), [0, 0])[0]).astype(float)
     df["TD"] = df["PLAYER_ID"].map(lambda i: tally.get(str(i), [0, 0])[1]).astype(float)
     return df
+
+
+def build_log(games, rows):
+    """Each player's last 10 games: [date, opp, W/L, score, min, pts, reb, ast, stl, blk, tov, 3pm]."""
+    ids = {r["id"] for r in rows}
+    per = {}
+    for gid, g in sorted(games.items(), key=lambda kv: (kv[1]["d"], kv[0])):
+        m = {x["t"]: x for x in g.get("m", []) if x.get("t")}
+        for pid, line in g["p"].items():
+            if pid not in ids:
+                continue
+            team = team_key(line[8]) if len(line) > 8 and line[8] else None
+            opp = res = score = None
+            if team in m and len(m) == 2:
+                other = next(v for k, v in m.items() if k != team)
+                opp = ("" if m[team].get("h") else "@") + TEAM_ABBR.get(other["t"], other["t"])
+                try:
+                    mine, theirs = int(float(m[team]["s"])), int(float(other["s"]))
+                    res, score = ("W" if mine > theirs else "L"), f"{mine}-{theirs}"
+                except (TypeError, ValueError):
+                    pass
+            per.setdefault(pid, []).append(
+                [g["d"][5:], opp, res, score] + list(line[:7]) + [line[7] if len(line) > 7 else None])
+    return {pid: rows_[-10:] for pid, rows_ in per.items()}
 
 
 def compute_form(rows_q, games):
@@ -931,7 +981,7 @@ def build_previous_season():
 
 
 def build_extras(rows_all, rows_q, today, cache=None, games=None):
-    ex = {"inj": {}, "sched": [], "form": {}, "base": None}
+    ex = {"inj": {}, "sched": [], "form": {}, "base": None, "log": {}}
     cache = {} if cache is None else cache
     try:
         recs = fetch_injuries()
@@ -949,6 +999,8 @@ def build_extras(rows_all, rows_q, today, cache=None, games=None):
         print("Warning: could not load the schedule:", e)
     try:
         games = update_games(today, cache) if games is None else games
+        ex["log"] = build_log(games, rows_all)
+        print(f"Recent-games log built for {len(ex['log'])} players")
         ex["form"] = compute_form(rows_q, games)
         print(f"Hot/cold form calculated for {len(ex['form'])} players")
     except Exception as e:
@@ -1052,6 +1104,15 @@ details.cd summary{cursor:pointer;font-weight:700;font-size:14px}
 .main{max-width:1100px;margin:0 auto;padding:12px;position:relative;touch-action:pan-y pinch-zoom}
 .bwrap,.hwrap,.pos{touch-action:pan-x pan-y}
 .hide{display:none}
+.opts{display:flex;flex-wrap:wrap;gap:6px 16px;padding:4px 14px 2px;font-size:13px}
+.opts input{accent-color:var(--accent);margin-right:4px}
+.lnk{border:0;background:none;color:var(--accent2);font-weight:700;cursor:pointer;padding:0;font-size:inherit}
+.tkb{border:0;background:none;font-size:18px;cursor:pointer;padding:0 4px;flex:none;line-height:1}
+.tkm{color:#f59e0b;font-size:18px;padding:0 6px;flex:none}
+.srow .nm{white-space:normal}
+.srow.dim{opacity:.5}
+.stale{background:#fef3c7;color:#92400e;padding:9px 14px;font-size:13px;text-align:center}
+@media (prefers-color-scheme:dark){.stale{background:#3b2a07;color:#fcd34d}}
 .park{position:absolute;left:12px;right:12px;top:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none}
 .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(310px,1fr))}
 .stack{display:grid;gap:12px}
@@ -1148,6 +1209,22 @@ td.o{font-weight:700}
 .bs{font-weight:800;text-align:right}
 .bv{color:var(--muted);text-align:right;font-size:13px}
 .note{color:var(--muted);font-size:12px;margin:12px 0 0}
+.rgp{padding:0;flex-wrap:wrap}
+.rgp .pill{padding:3px 9px;font-size:12px}
+.rgs{width:100%;height:auto;display:block;margin:6px 0 2px}
+.rgl{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round}
+.rgc{fill:var(--accent)}
+.rga{stroke:var(--muted);stroke-width:1;stroke-dasharray:4 3}
+.rgt2{fill:var(--muted);font-size:9px}
+.rgt2.v{fill:var(--fg);font-weight:700}
+.rgw{overflow-x:auto;margin-top:4px}
+.rgtb{border-collapse:collapse;width:100%;min-width:0;font-size:11.5px;white-space:nowrap}
+.rgtb th,.rgtb td{padding:4px 3px;text-align:center;border-bottom:1px solid var(--line);background:none;position:static;cursor:default;border-right:0;min-width:0}
+.rgtb th{color:var(--muted);font-weight:600}
+.rgtb td.w{color:#16a34a;font-weight:700}
+.rgtb td.l{color:#dc2626;font-weight:700}
+.rgtb .sel{color:var(--accent2);font-weight:800}
+.rgtb tbody tr:hover td{background:none}
 .ib{display:inline-block;font-size:10px;font-weight:800;padding:1px 5px;border-radius:6px;margin-right:5px;vertical-align:1px;color:#fff;background:#d97706;letter-spacing:.3px}
 .ib.out{background:#dc2626}
 .mv{font-size:11px;font-weight:700;margin-left:6px;white-space:nowrap}
@@ -1221,6 +1298,7 @@ td.o{font-weight:700}
 <div class="pos"><span class="pl">Position</span><label class="pp"><input type="checkbox" value="G"><span>Guard (G)</span></label><label class="pp"><input type="checkbox" value="F"><span>Forward (F)</span></label><label class="pp"><input type="checkbox" value="C"><span>Center (C)</span></label></div>
 <label class="tg" id="prkwrap" style="display:none;margin-top:8px"><input id="prk" type="checkbox"> Re-rank within selected positions</label>
 </div></div>
+<div id="stale" class="stale hide"></div>
 <div class="main">
 <div id="leaders"></div>
 <div id="myteam" class="hide"></div>
@@ -1244,7 +1322,7 @@ applyCats();
 let season="cur", ALL=DATA.cur.all, QUAL=DATA.cur.q;
 const isCur=()=>season==="cur";
 const ESPNP="https://a.espncdn.com/i/headshots/nba/players/full/";
-const INJ=__INJ__, SCHED=__SCHED__, FORM=__FORM__, BASES=__BASE__;
+const INJ=__INJ__, SCHED=__SCHED__, FORM=__FORM__, BASES=__BASE__, LOG=__LOG__, UPDATED_AT="__UPDATED_ISO__";
 let trend="d1", BASE=null;
 try{trend=localStorage.getItem("nba_trend_v1")||"d1";}catch(e){}
 function pickBase(){BASE=BASES?(BASES[trend]||BASES.d7||BASES.d1||null):null;}
@@ -1605,9 +1683,6 @@ function weekCard(){
     if(e.n!==last){h+='<div class="gh grp">'+e.n+' game'+(e.n===1?"":"s")+'</div>'+hdr;last=e.n;}
     h+='<div class="tm"><span class="tn">'+esc(e.t)+'</span><div class="wk">'+e.d.map(x=>'<div class="dc"><span class="dot'+(x?(x.s===2?' d':' u'):'')+'"></span><small>'+(x?(x.h?"":"@")+esc(x.o):"")+'</small>'+(x&&x.s===2&&x.p?'<small class="sc '+(x.w?'w':'l')+'">'+(x.w?'W':'L')+' '+esc(x.p)+'</small>':'')+'</div>').join("")+'</div></div>';
   });
-  const max=es[0].n, top=new Set(es.filter(e=>e.n===max).map(e=>e.t));
-  const ps=pool().filter(r=>top.has(tName(r))).sort((a,b)=>b.overall-a.overall).slice(0,8);
-  h+='<div class="gh grp" style="margin-top:10px;border-top:1px solid var(--line)">Best players on '+max+'-game teams</div>'+ps.map(prow).join("");
   return h+'<div class="cap">Orange dots are upcoming games, gray dots are games already played. “@” means an away game. Finished games show W or L and the final score, with the team’s own score first.</div></section>';
 }
 function frow(x){
@@ -1626,22 +1701,97 @@ function formCard(){
   h+='<div class="gh">🧊 Cold</div>'+(cold.map(frow).join("")||'<div class="empty">None right now.</div>');
   return h+'<div class="cap">Form compares the last 5 games with the season, using the same 1-10 scoring on points, rebounds, assists, steals, blocks and turnovers. +9 means about 9 more rating points (out of 60) than usual. Shooting percentages are left out because 5 games is too few to trust.</div></section>';
 }
+/* ---------- Streaming helper: best pickups by schedule, hiding players already taken ---------- */
+function loadJ(k,d){try{const v=JSON.parse(localStorage.getItem(k)||"null");return v==null?d:v;}catch(e){return d;}}
+let TAKEN=new Set(loadJ("nba_taken_v1",[]).map(String)), SO=Object.assign({min:3,hideTaken:true,hideOut:true},loadJ("nba_stream_v1",{})), streamAll=false;
+function saveTaken(){try{localStorage.setItem("nba_taken_v1",JSON.stringify([...TAKEN]));}catch(e){}}
+function saveSO(){try{localStorage.setItem("nba_stream_v1",JSON.stringify(SO));}catch(e){}}
+const tkBtn=id=>team.includes(id)?'<span class="tkm" title="On your team">★</span>':'<button class="tkb'+(TAKEN.has(id)?' on':'')+'" data-tk="'+id+'" aria-label="Mark taken or available" title="'+(TAKEN.has(id)?"Taken in your league (tap to undo)":"Tap to mark as taken in your league")+'">'+(TAKEN.has(id)?'✅':'🚫')+'</button>';
+function takenSearch(v){
+  const cb=document.querySelector('[data-clr="tq"]');if(cb)cb.style.display=v?"":"none";
+  const box=$("tres"),nq=norm(v.trim());
+  if(!box)return;
+  if(!nq){box.innerHTML="";return;}
+  const m=cur().filter(r=>tText(r).includes(nq)).sort((a,b)=>b.overall-a.overall).slice(0,6);
+  box.innerHTML=m.length?m.map(r=>'<div class="row" data-id="'+r.id+'">'+av(r,32)+'<span class="nm">'+esc(r.name)+'<small>'+ib(r.id)+sub(r)+'</small></span><span class="val">'+r.overall+'<small>/100</small></span>'+tkBtn(r.id)+'</div>').join(""):'<div class="empty">No matches</div>';
+}
+function teamGames(r){
+  const arr=((SCHED[wk]||{}).teams||{})[tName(r)];
+  if(!arr)return {n:0,left:0,list:[]};
+  const days=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"], list=[];
+  arr.forEach((x,i)=>{if(x&&(wk===1||x.s===1))list.push(days[i]+" "+(x.h?"":"@")+x.o);});
+  return {n:arr.filter(x=>x).length,left:arr.filter(x=>x&&x.s===1).length,list:list};
+}
+function streamCard(){
+  let h='<section class="card"><div class="ch"><span class="em">🎯</span><span class="ttl">Streaming helper</span><span class="ct">pickups by schedule</span></div>';
+  if(!isCur())return h+'<div class="empty">The streaming helper is for the current season. Switch the season at the top of the page.</div></section>';
+  if(!SCHED.length||!Object.keys(SCHED[wk].teams).length)return h+'<div class="empty">The schedule isn’t available yet. It will appear after the next update.</div></section>';
+  h+='<div class="mini">'+SCHED.map((x,i)=>'<button class="pill'+(i===wk?' on':'')+'" data-wk="'+i+'">'+(i===0?"This week":"Next week")+'</button>').join("")+'</div>';
+  h+='<div class="mini" style="align-items:center"><span class="cap" style="margin:0">'+(wk===0?"Games left, at least:":"Games, at least:")+'</span>'+[2,3,4].map(n=>'<button class="pill'+(SO.min===n?' on':'')+'" data-sm="'+n+'">'+n+'</button>').join("")+'</div>';
+  h+='<div class="opts"><label><input type="checkbox" data-so="hideTaken"'+(SO.hideTaken?' checked':'')+'> Hide players already taken</label><label><input type="checkbox" data-so="hideOut"'+(SO.hideOut?' checked':'')+'> Hide players who are OUT</label></div>';
+  h+='<div class="cin"><div class="sw"><input id="tq" type="search" placeholder="Mark players taken in your league" autocomplete="off"><button class="clr" type="button" data-clr="tq" aria-label="Clear search" style="display:none">×</button></div><div id="tres"></div></div>';
+  h+='<div class="cap">'+TAKEN.size+' marked taken'+(TAKEN.size?' · <button class="lnk" id="tclear">Clear all</button>':'')+' · players on My team count as taken</div>';
+  const mine=new Set(team), isT=id=>TAKEN.has(id)||mine.has(id);
+  let rows=pool().map(r=>({r:r,g:teamGames(r)})).filter(x=>x.g.left>=SO.min);
+  if(SO.hideOut)rows=rows.filter(x=>!(INJ[x.r.id]&&ibt(INJ[x.r.id].s)==="OUT"));
+  if(SO.hideTaken)rows=rows.filter(x=>!isT(x.r.id));
+  rows.sort((a,b)=>b.r.overall-a.r.overall||b.g.left-a.g.left);
+  if(!rows.length)return h+'<div class="empty">No players match. Try fewer games, or show taken players.</div></section>';
+  h+='<div class="gh">Best available by overall rating</div>';
+  rows.slice(0,streamAll?60:15).forEach(x=>{
+    const r=x.r,g=x.g,t=isT(r.id);
+    h+='<div class="row srow'+(t?' dim':'')+'" data-id="'+r.id+'">'+av(r,36)+'<span class="nm">'+esc(r.name)+'<small>'+ib(r.id)+sub(r)+'</small><span class="fl">'+(wk===0&&g.n!==g.left?g.left+" of "+g.n+" games left":g.left+" games")+' · '+esc(g.list.join(" · "))+'</span></span><span class="val">'+r.overall+'<small>/100</small></span>'+tkBtn(r.id)+'</div>';
+  });
+  if(rows.length>15)h+='<button class="cf" data-sall="1">'+(streamAll?"Show fewer":"Show more ("+Math.min(rows.length,60)+")")+'</button>';
+  return h+'<div class="cap">Players are ranked by your overall rating (with your categories and weights). Tap 🚫 to mark someone as taken in your league; they disappear from this list.</div></section>';
+}
 function renderResearch(){
   const q=$("q").value.trim();
   if(q){$("research").innerHTML=searchHTML(q);return;}   // same results as on the Leaders tab
-  const prev=$("cq")?$("cq").value:"";
+  const prev=$("cq")?$("cq").value:"", prevT=$("tq")?$("tq").value:"";
   const rows=cmpIds.map(findRow).filter(Boolean);
   let c='<section class="card"><div class="ch"><span class="em">⚖️</span>Compare players<span class="ct">up to 3</span></div><div class="cin"><div class="sw"><input id="cq" type="search" placeholder="Search a player to add" autocomplete="off"><button class="clr" type="button" data-clr="cq" aria-label="Clear search" style="display:none">×</button></div><div id="cres"></div></div>';
   c+=rows.length?cmpTable(rows)+(rows.length<2?'<div class="cap">Add one more player to compare.</div>':''):'<div class="empty">Search above to pick two or three players.</div>';
   c+='</section>';
-  $("research").innerHTML='<div class="rs">'+c+weekCard()+formCard()+'</div>';
+  $("research").innerHTML='<div class="rs">'+streamCard()+c+weekCard()+formCard()+'</div>';
   if(prev){$("cq").value=prev;cmpSearch(prev);}
+  if(prevT&&$("tq")){$("tq").value=prevT;takenSearch(prevT);}
 }
 
 /* ---------- Player sheet ---------- */
+let sheetId=null, rgStat="pts";
+const RG=[["pts","PTS",5,"ppg"],["reb","REB",6,"rpg"],["ast","AST",7,"apg"],["stl","STL",8,"spg"],["blk","BLK",9,"bpg"],["tov","TO",10,"tov"],["tpm","3PM",11,"tpm"],["min","MIN",4,"min"]];
+function rgChart(g,def,avg){
+  const vals=g.map(x=>x[def[2]]), VW=340, VH=130, L=10, R=10, T=18, B=26, n=vals.length;
+  const lo0=Math.min(...vals,avg), hi0=Math.max(...vals,avg), pad=(hi0-lo0)*0.2||1;
+  let lo=lo0-pad, hi=hi0+pad; if(lo0>=0&&lo<0)lo=0;
+  const X=i=>n===1?VW/2:L+(VW-L-R)*i/(n-1), Y=v=>T+(VH-T-B)*(1-(v-lo)/(hi-lo)), f=x=>x.toFixed(1);
+  let svg='<svg viewBox="0 0 '+VW+' '+VH+'" class="rgs" role="img" aria-label="'+def[1]+' in the last '+n+' games">';
+  svg+='<line class="rga" x1="'+L+'" x2="'+(VW-R)+'" y1="'+f(Y(avg))+'" y2="'+f(Y(avg))+'"/>';
+  if(n>1)svg+='<polyline class="rgl" points="'+vals.map((v,i)=>f(X(i))+","+f(Y(v))).join(" ")+'"/>';
+  vals.forEach((v,i)=>{svg+='<circle class="rgc" cx="'+f(X(i))+'" cy="'+f(Y(v))+'" r="3.5"/><text class="rgt2 v" x="'+f(X(i))+'" y="'+f(Y(v)-7)+'" text-anchor="middle">'+(+v.toFixed(1))+'</text><text class="rgt2" x="'+f(X(i))+'" y="'+(VH-8)+'" text-anchor="middle">'+esc(g[i][1]||g[i][0].replace("-","/"))+'</text>';});
+  return svg+'</svg>';
+}
+function recentHTML(r){
+  const g=isCur()&&LOG[r.id];
+  if(!g||!g.length)return "";
+  const def=RG.find(x=>x[0]===rgStat)||RG[0], vals=g.map(x=>x[def[2]]);
+  const avg=r.n[def[3]]!=null?r.n[def[3]]:vals.reduce((a,b)=>a+b,0)/vals.length;
+  const last=g.slice(-5).map(x=>x[def[2]]), l5=last.reduce((a,b)=>a+b,0)/last.length, diff=Math.round((l5-avg)*10)/10;
+  let h='<div class="gh2">Recent games</div><div class="mini rgp">'+RG.map(x=>'<button class="pill'+(x[0]===rgStat?' on':'')+'" data-rg="'+x[0]+'">'+x[1]+'</button>').join("")+'</div>';
+  h+=rgChart(g,def,avg);
+  h+='<div class="cap" style="margin:2px 0 8px">Last '+last.length+' games: '+(+l5.toFixed(1))+' '+def[1]+' per game ('+(diff>0?"+":"")+diff+' vs the season average of '+(+avg.toFixed(1))+', the dashed line)</div>';
+  const cols=[["PTS",5],["REB",6],["AST",7],["STL",8],["BLK",9],["TO",10]];
+  if(def[0]==="min"||def[0]==="tpm")cols.push([def[1],def[2]]);   // the stat shown in the chart always gets a column
+  h+='<div class="rgw"><table class="rgtb"><thead><tr><th>Game</th><th>Result</th>'+cols.map(c=>'<th'+(c[1]===def[2]?' class="sel"':'')+'>'+c[0]+'</th>').join("")+'</tr></thead><tbody>';
+  g.slice().reverse().forEach(x=>{h+='<tr><td>'+x[0].replace("-","/")+' '+esc(x[1]||"")+'</td><td class="'+(x[2]==="W"?"w":x[2]==="L"?"l":"")+'">'+(x[2]?x[2]+" "+esc(x[3]):"–")+'</td>'+cols.map(c=>'<td'+(c[1]===def[2]?' class="sel"':'')+'>'+(x[c[1]]==null?"–":Math.round(x[c[1]]))+'</td>').join("")+'</tr>';});
+  return h+'</tbody></table></div>';
+}
 function openPlayer(id){
   const r=pool().find(x=>x.id===id)||cur().find(x=>x.id===id)||dataset("a").find(x=>x.id===id);
   if(!r)return;
+  const keep=($("ov").classList.contains("show")&&sheetId===id)?$("sheet").scrollTop:0;
+  sheetId=id;
   let h='<button class="x" id="cl" aria-label="Close">×</button>';
   const od=overallDelta(r);
   const dl=(od===null||od===0)?"":' · <span class="mv '+(od>0?"up":"dn")+'" style="margin:0">'+(od>0?"▲ +":"▼ −")+Math.abs(od)+' vs '+agoText(BASE.days)+'</span>';
@@ -1651,8 +1801,9 @@ function openPlayer(id){
   h+='<div class="abr"><button class="addbtn" data-st="'+r.id+'">'+(inTeam(r.id)?"★ On my team":"☆ Add to my team")+'</button><button class="addbtn" data-cmpopen="'+r.id+'">⚖️ Compare players</button></div>';
   CATS.forEach(c=>{const sc=r.s[c[0]];
     h+='<div class="br"><span>'+c[3]+' '+c[1]+'</span><span class="bt"><i style="width:'+(sc*10)+'%;background:'+hue(sc)+'"></i></span><span class="bs">'+sc+'</span><span class="bv">'+r.v[c[0]]+'</span></div>';});
+  h+=recentHTML(r);
   h+='<p class="note">'+(rel()?"Ranked only among "+posNames().toLowerCase()+($("qt").checked?" (qualified players).":"."):$("qt").checked?"Ranked among qualified players only.":"Ranked against all players.")+(wActive()?" Overall uses your custom setup.":"")+'</p>';
-  $("sheet").innerHTML=h;$("ov").classList.add("show");
+  $("sheet").innerHTML=h;$("ov").classList.add("show");$("sheet").scrollTop=keep;
 }
 const closeSheet=()=>$("ov").classList.remove("show");
 
@@ -1839,8 +1990,16 @@ function scheduleWarm(){
 document.addEventListener("click",e=>{
   if(e.target.id==="qclr"){$("q").value="";draw();return;}
   const cc=e.target.closest("[data-clr]");
-  if(cc){const f=$(cc.dataset.clr);if(f){f.value="";cmpSearch("");}return;}
+  if(cc){const f=$(cc.dataset.clr);if(f){f.value="";if(cc.dataset.clr==="tq")takenSearch("");else cmpSearch("");}return;}
+  const tkb=e.target.closest("[data-tk]");
+  if(tkb){const id=tkb.dataset.tk;if(TAKEN.has(id))TAKEN.delete(id);else TAKEN.add(id);saveTaken();renderResearch();return;}
+  const smb=e.target.closest("[data-sm]");
+  if(smb){SO.min=+smb.dataset.sm;saveSO();renderResearch();return;}
+  if(e.target.id==="tclear"){TAKEN.clear();saveTaken();renderResearch();return;}
+  if(e.target.closest("[data-sall]")){streamAll=!streamAll;renderResearch();return;}
   if(e.target.closest("#wbtn")){openWeights();return;}
+  const rgb=e.target.closest("[data-rg]");
+  if(rgb){rgStat=rgb.dataset.rg;if(sheetId)openPlayer(sheetId);return;}
   const stb=e.target.closest("[data-stab]");
   if(stb){ctab=stb.dataset.stab;renderWeights();return;}
   const pt=e.target.closest("[data-ptab]");
@@ -1891,7 +2050,10 @@ document.addEventListener("input",e=>{
   if(k===undefined)return;
   W[k]=+e.target.value;saveW();updateWeightUI();wNote();updateWbtn();redraw();
 });
+document.addEventListener("input",e=>{if(e.target.id==="tq")takenSearch(e.target.value);});
 document.addEventListener("change",e=>{
+  const so=e.target.dataset&&e.target.dataset.so;
+  if(so){SO[so]=e.target.checked;saveSO();renderResearch();return;}
   const ck=e.target.dataset&&e.target.dataset.ck;
   if(ck===undefined)return;
   if(e.target.checked&&SEL.length>=10){e.target.checked=false;return;}
@@ -1909,13 +2071,21 @@ $("tabL").onclick=()=>setView("L");$("tabM").onclick=()=>setView("M");$("tabR").
 document.addEventListener("input",e=>{if(e.target.id==="cq")cmpSearch(e.target.value);});
 $("rules").textContent="__RULES__";
 const SUBCUR=$("sub").textContent;
+function checkStale(){
+  const el=$("stale"), age=(Date.now()-Date.parse(UPDATED_AT))/36e5;
+  if(season==="cur"&&isFinite(age)&&age>30){
+    el.textContent="⚠️ These numbers may be out of date. They were last updated "+new Date(UPDATED_AT).toLocaleString("en-US",{timeZone:"America/Toronto",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+" ET, so a nightly update may have failed.";
+    el.classList.remove("hide");
+  }else el.classList.add("hide");
+}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkStale();});
 function updateNote(){
   $("mvnote").textContent=!isCur()?"Showing final "+DATA.prev.label+" stats, rated the same way. Rank-change arrows, injuries, the schedule and hot/cold are current-season only.":BASE?"Arrows show rank change vs "+agoText(BASE.days)+" ("+BASE.date+"). Badges show the ESPN injury report.":"Rank-change arrows appear once the app has saved a day or two of history. Badges show the ESPN injury report.";
 }
 function setSeason(k){
   season=k;ALL=DATA[k].all;QUAL=DATA[k].q;
   $("sub").textContent=k==="cur"?SUBCUR:"Season "+DATA.prev.label+" · final stats";
-  updateNote();draw();
+  updateNote();checkStale();draw();
 }
 if(DATA.prev){
   $("ssel").innerHTML='<option value="cur">'+DATA.cur.label+' season (current)</option><option value="prev">'+DATA.prev.label+' season (last year)</option>';
@@ -1924,6 +2094,7 @@ if(DATA.prev){
 }
 updateNote();
 updateWbtn();
+checkStale();
 draw();
 </script></body></html>"""
 
@@ -1947,7 +2118,8 @@ def stats_for_page(*row_sets):
 
 
 def write_html(rows_all, rows_q, path="index.html", extras=None, prev=None):
-    ex = {"inj": {}, "sched": [], "form": {}, "base": None, **(extras or {})}
+    ex = {"inj": {}, "sched": [], "form": {}, "base": None, "log": {}, **(extras or {})}
+    now = datetime.now(ZoneInfo("America/Toronto"))
     data = {"cur": {"label": SEASON, "all": _slim(rows_all), "q": _slim(rows_q)}, "prev": None}
     if prev:
         data["prev"] = {"label": prev["label"], "all": _slim(prev["all"]), "q": _slim(prev["q"])}
@@ -1964,7 +2136,9 @@ def write_html(rows_all, rows_q, path="index.html", extras=None, prev=None):
                 .replace("__SCHED__", json.dumps(ex["sched"]))
                 .replace("__FORM__", json.dumps(ex["form"]))
                 .replace("__BASE__", json.dumps(ex["base"]))
-                .replace("__UPDATED__", datetime.now(ZoneInfo("America/Toronto")).strftime("%b %d, %I:%M %p ET"))
+                .replace("__UPDATED__", now.strftime("%b %d, %I:%M %p ET"))
+                .replace("__UPDATED_ISO__", now.isoformat())
+                .replace("__LOG__", json.dumps(ex["log"], separators=(",", ":")))
                 .replace("__DATA__", json.dumps(data)))
     Path(path).write_text(html, encoding="utf-8")
     print(f"Wrote {path} ({len(rows_all)} players, {len(rows_q)} qualified)")
