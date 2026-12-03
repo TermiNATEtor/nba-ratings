@@ -1161,6 +1161,13 @@ table{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%
 th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:center;white-space:nowrap}
 th{background:var(--head);position:sticky;top:0;cursor:pointer;user-select:none;z-index:2}
 .static-th th,#myteam th{cursor:default}
+#myteam th[data-tsort]{cursor:pointer}
+.ilb{border:1px solid var(--line);background:none;color:var(--muted);font-size:10px;font-weight:800;padding:1px 5px;border-radius:6px;cursor:pointer;flex:none;margin-left:3px;line-height:1.4}
+.ilb.on{background:#dc2626;border-color:#dc2626;color:#fff}
+.ilb.lg{font-size:12px;padding:6px 10px;border-radius:10px;margin-left:6px;white-space:nowrap}
+tr.il td{opacity:.55}
+@media (max-width:700px){#mtb .st{display:none}}
+tr.ilh td{text-align:left;font-size:12px;font-weight:700;color:var(--muted);background:var(--head);padding:6px 10px;position:static;border-right:0;opacity:1}
 th:first-child,td:first-child{padding:4px 6px}
 td.nmc,th:nth-child(2){position:sticky;left:0;z-index:1;text-align:left;background:var(--card);border-right:1px solid var(--line)}
 th:nth-child(2){background:var(--head);z-index:3}
@@ -1404,7 +1411,10 @@ function loadTeam(){try{const t=JSON.parse(localStorage.getItem(SK)||"[]");retur
 let team=loadTeam();
 function saveTeam(){try{localStorage.setItem(SK,JSON.stringify(team));}catch(e){}}
 const inTeam=id=>team.includes(id);
-function toggleTeam(id){team=inTeam(id)?team.filter(x=>x!==id):[...team,id];saveTeam();}
+function toggleTeam(id){team=inTeam(id)?team.filter(x=>x!==id):[...team,id];if(!team.includes(id)&&IL.has(id)){IL.delete(id);saveIL();}saveTeam();}
+let IL=new Set(loadJ("nba_il_v1",[]).map(String));
+IL.forEach(id=>{if(!team.includes(id))IL.delete(id);});
+function saveIL(){try{localStorage.setItem("nba_il_v1",JSON.stringify([...IL]));}catch(e){}}
 const star=id=>'<button class="st'+(inTeam(id)?' on':'')+'" data-st="'+id+'" aria-label="Add or remove from my team">'+(inTeam(id)?'★':'☆')+'</button>';
 
 function avFail(img){const s=img.parentNode;s.classList.add("ini");s.textContent=s.dataset.ini;}
@@ -1537,9 +1547,9 @@ function renderLeaders(){
 }
 
 /* ---------- table rows (Full list + My team) ---------- */
-const getColW=()=>[46,window.innerWidth<700?130:270,64,48,52,44,92,...CATS.map(()=>60)];
-const colGroup=()=>getColW().map(w=>'<col style="width:'+w+'px">').join("");
-const tableW=()=>getColW().reduce((a,b)=>a+b,0);
+const getColW=nameW=>[46,nameW||(window.innerWidth<700?130:270),64,48,52,44,92,...CATS.map(()=>60)];
+const colGroup=nameW=>getColW(nameW).map(w=>'<col style="width:'+w+'px">').join("");
+const tableW=nameW=>getColW(nameW).reduce((a,b)=>a+b,0);
 function layoutTable(){
   ["cg1","cg2"].forEach(id=>{$(id).innerHTML=colGroup();});
   ["t1","t2"].forEach(id=>{$(id).style.minWidth=tableW()+"px";$(id).style.width="100%";});
@@ -1547,17 +1557,18 @@ function layoutTable(){
 function wireTableScroll(){const b=$("bwrap");b.addEventListener("scroll",()=>{$("hwrap").scrollLeft=b.scrollLeft;b.classList.toggle("sc",b.scrollLeft>6);});}
 const getCols=()=>[["name","Player"],["team","Team"],["pos","Pos"],["mpg","MPG"],["gp","GP"],["overall","Overall"],...CATS.map(c=>[c[0],c[1]])];
 function val(r,k){return k in r.s?r.s[k]:(k==="mpg"?parseFloat(r.mpg):r[k]);}
-function cmp(a,b){
-  if(key in a.s){
-    if(a.s[key]!==b.s[key])return a.s[key]-b.s[key];
-    const lower=CATS.find(c=>c[0]===key)[2],x=a.n[key],y=b.n[key];
+function cmpBy(k,a,b){
+  if(k in a.s){
+    if(a.s[k]!==b.s[k])return a.s[k]-b.s[k];
+    const lower=CATS.find(c=>c[0]===k)[2],x=a.n[k],y=b.n[k];
     if(x==null&&y==null)return 0;if(x==null)return -1;if(y==null)return 1;
     return lower?y-x:x-y;
   }
-  const x=val(a,key),y=val(b,key);return x>y?1:x<y?-1:0;
+  const x=val(a,k),y=val(b,k);return x>y?1:x<y?-1:0;
 }
-function trow(r){
-  return '<tr data-id="'+r.id+'"><td class="pk">'+av(r,32)+'</td><td class="nmc"><span class="pc">'+star(r.id)+'<span class="nmt" title="'+esc(r.name)+'">'+esc(r.name)+'</span>'+ib(r.id)+'</span></td><td>'+esc(r.team)+'</td><td>'+esc(r.pos||"—")+'</td><td>'+r.mpg+'</td><td>'+r.gp+'</td><td class="o">'+r.overall+'</td>'+
+function cmp(a,b){return cmpBy(key,a,b);}
+function trow(r,extra,cls){
+  return '<tr data-id="'+r.id+'"'+(cls?' class="'+cls+'"':'')+'><td class="pk">'+av(r,32)+'</td><td class="nmc"><span class="pc">'+star(r.id)+'<span class="nmt" title="'+esc(r.name)+'">'+esc(r.name)+'</span>'+ib(r.id)+(extra||"")+'</span></td><td>'+esc(r.team)+'</td><td>'+esc(r.pos||"—")+'</td><td>'+r.mpg+'</td><td>'+r.gp+'</td><td class="o">'+r.overall+'</td>'+
     CATS.map(c=>'<td class="sc"><b style="background:'+hue(r.s[c[0]]).replace("hsl","hsla").replace(")",",.35)")+'">'+r.s[c[0]]+'</b><small>'+r.v[c[0]]+'</small></td>').join("")+'</tr>';
 }
 function renderTable(){
@@ -1595,7 +1606,7 @@ function posBox(mine){
   return '<div class="cap">Position breakdown</div><div class="pb">'+["G","F","C"].map(c=>'<div><b>'+cnt[c]+'</b><small>'+POSN[c]+'</small></div>').join("")+'</div>'+
     (rawTxt.length?'<div class="cap">'+rawTxt.join(" · ")+'</div>':'')+'<div class="sug">'+sug+'</div>';
 }
-function summary(mine){
+function summary(mine,ilCount){
   const n=mine.length;
   const avgO=(mine.reduce((s,r)=>s+r.overall,0)/n).toFixed(1);
   const avg=c=>mine.reduce((s,r)=>s+r.s[c[0]],0)/n;
@@ -1603,10 +1614,8 @@ function summary(mine){
   const lab=o=>o.c[3]+" "+o.c[1];
   const best=ranked.slice(0,2).map(lab).join(", "), worst=ranked.slice(-2).reverse().map(lab).join(", ");
   const tot=k=>mine.reduce((s,r)=>s+(r.n[k]||0),0).toFixed(1);
-  let h='<section class="card"><div class="ch"><span class="em">⭐</span>My team<span class="ct">'+n+' player'+(n===1?"":"s")+'</span></div>';
+  let h='<section class="card"><div class="ch"><span class="em">⭐</span>My team<span class="ct">'+n+' player'+(n===1?"":"s")+(ilCount?' · '+ilCount+' on IL':'')+'</span></div>';
   h+='<div class="lead static"><div class="nm"><b>Average overall</b><small>Strongest: '+best+'<br>Weakest: '+worst+'</small></div><div class="big">'+avgO+'<small>/100</small></div></div>';
-  const hurt=isCur()?mine.filter(r=>INJ[r.id]&&INJ[r.id].s):[];
-  if(hurt.length)h+='<div class="cap">⚠️ Injury report: '+hurt.map(r=>esc(r.name)+' ('+ibt(INJ[r.id].s)+')').join(", ")+'</div>';
   h+=posBox(mine);
   h+='<div class="cap">Combined per-game totals</div><div class="tot">'+
     [["ppg","PTS"],["rpg","REB"],["apg","AST"],["spg","STL"],["bpg","BLK"],["tov","TO"]].map(p=>'<div><b>'+tot(p[0])+'</b><small>'+p[1]+'</small></div>').join("")+'</div>';
@@ -1614,25 +1623,45 @@ function summary(mine){
     CATS.map(c=>{const a=avg(c);return '<div class="br avg"><span>'+c[3]+' '+c[1]+'</span><span class="bt"><i style="width:'+(a*10)+'%;background:'+hue(a)+'"></i></span><span class="bs">'+a.toFixed(1)+'</span></div>';}).join("")+'</div></section>';
   return h;
 }
-function shell(id,head,body){
-  const st='style="min-width:'+tableW()+'px;width:100%"';
-  return '<div class="sh"><div class="hwrap" id="'+id+'h"><table class="ft" '+st+'><colgroup>'+colGroup()+'</colgroup><thead>'+head+'</thead></table></div><div class="bwrap" id="'+id+'b"><table class="ft" '+st+'><colgroup>'+colGroup()+'</colgroup><tbody>'+body+'</tbody></table></div></div>';
+function shell(id,head,body,nameW){
+  const st='style="min-width:'+tableW(nameW)+'px;width:100%"';
+  return '<div class="sh"><div class="hwrap" id="'+id+'h"><table class="ft" '+st+'><colgroup>'+colGroup(nameW)+'</colgroup><thead>'+head+'</thead></table></div><div class="bwrap" id="'+id+'b"><table class="ft" '+st+'><colgroup>'+colGroup(nameW)+'</colgroup><tbody>'+body+'</tbody></table></div></div>';
 }
 function syncShell(id){const b=$(id+"b");if(b)b.addEventListener("scroll",()=>{$(id+"h").scrollLeft=b.scrollLeft;b.classList.toggle("sc",b.scrollLeft>6);});}
+let tkey="overall", tdir=-1;
+function injuryCard(all){
+  const hurt=isCur()?all.filter(r=>INJ[r.id]&&INJ[r.id].s):[];
+  if(!hurt.length)return "";
+  let h='<section class="card"><div class="ch"><span class="em">🩺</span><span class="ttl">Injury report</span><span class="ct">'+hurt.length+' of your players</span></div>';
+  hurt.forEach(r=>{
+    const i=INJ[r.id], on=IL.has(r.id);
+    h+='<div class="row" data-id="'+r.id+'">'+av(r,40)+'<span class="nm" style="white-space:normal">'+esc(r.name)+'<small>'+ib(r.id)+sub(r)+'</small><span class="fl">'+esc(i.s+(i.d?": "+i.d:""))+'</span></span><button class="ilb lg'+(on?' on':'')+'" data-il="'+r.id+'">'+(on?"On IL · undo":"Move to IL")+'</button></div>';
+  });
+  return h+'<div class="cap">Players on IL stay on your team but don’t count toward your team totals until you move them back.</div></section>';
+}
 function renderTeam(){
   const rows=cur(), byId={};
   rows.forEach(r=>{byId[r.id]=r;});
   const q=$("q").value.trim();
-  const mine=team.map(id=>byId[id]).filter(Boolean).sort((a,b)=>b.overall-a.overall);
+  if(!["name","team","pos","mpg","gp","overall"].includes(tkey)&&!CATS.some(c=>c[0]===tkey)){tkey="overall";tdir=-1;}
+  const sorter=(a,b)=>cmpBy(tkey,a,b)*tdir;
+  const all=team.map(id=>byId[id]).filter(Boolean);
+  const mine=all.filter(r=>!IL.has(r.id)).sort(sorter), onIL=all.filter(r=>IL.has(r.id)).sort(sorter);
   const missing=team.filter(id=>!byId[id]).length;
   let h="";
   if(q)h+='<div class="cap" style="margin-left:2px">Tap ☆ to add players to your team</div>'+searchHTML(q)+'<div style="height:12px"></div>';
   if(!team.length){
     h+='<section class="card"><div class="empty">Your team is empty. Type a player or a team (try “Lakers”) in the search box above, then tap ☆ next to a player to add them.</div></section>';
   }else{
-    if(mine.length)h+=summary(mine);
-    if(mine.length){
-      h+=shell("mt",'<tr><th class="pk"></th>'+getCols().map(c=>'<th>'+c[1]+'</th>').join("")+'</tr>',mine.map(trow).join(""));
+    if(mine.length)h+=summary(mine,onIL.length);
+    else if(all.length)h+='<section class="card"><div class="empty">All of your players are on the injured list, so there are no team totals yet.</div></section>';
+    h+=injuryCard(all);
+    if(all.length){
+      const head='<tr><th class="pk"></th>'+getCols().map(c=>'<th data-tsort="'+c[0]+'">'+c[1]+(c[0]===tkey?(tdir<0?" ▼":" ▲"):"")+'</th>').join("")+'</tr>';
+      const ilb=r=>'<button class="ilb'+(IL.has(r.id)?' on':'')+'" data-il="'+r.id+'" title="Move to or from the injured list">IL</button>';
+      let body=mine.map(r=>trow(r,ilb(r),"")).join("");
+      if(onIL.length)body+='<tr class="ilh"><td colspan="'+(getCols().length+1)+'">🩹 Injured list · not counted in your team totals</td></tr>'+onIL.map(r=>trow(r,ilb(r),"il")).join("");
+      h+=shell("mt",head,body,window.innerWidth<700?156:undefined);
     }
     if(missing)h+='<p class="note">'+missing+' saved player'+(missing===1?" isn’t":"s aren’t")+' rated in this view (not qualified, or not in the data). Turn off “Qualified players only” to see them.</p>';
     h+='<p class="note">Your team is saved in this browser on this device. Ratings update every night.</p>';
@@ -1989,6 +2018,10 @@ function scheduleWarm(){
 }
 document.addEventListener("click",e=>{
   if(e.target.id==="qclr"){$("q").value="";draw();return;}
+  const ts=e.target.closest("[data-tsort]");
+  if(ts){const k=ts.dataset.tsort;if(k===tkey)tdir=-tdir;else{tkey=k;tdir=(k==="name"||k==="team")?1:-1;}renderTeam();return;}
+  const ilbtn=e.target.closest("[data-il]");
+  if(ilbtn){const id=ilbtn.dataset.il;if(IL.has(id))IL.delete(id);else if(team.includes(id))IL.add(id);saveIL();renderTeam();return;}
   const cc=e.target.closest("[data-clr]");
   if(cc){const f=$(cc.dataset.clr);if(f){f.value="";if(cc.dataset.clr==="tq")takenSearch("");else cmpSearch("");}return;}
   const tkb=e.target.closest("[data-tk]");
