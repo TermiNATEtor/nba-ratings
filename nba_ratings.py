@@ -1101,6 +1101,18 @@ details.cd summary{cursor:pointer;font-weight:700;font-size:14px}
 .pp input:checked+span{background:var(--accent);color:#fff}
 .pp input:focus-visible+span{border-color:#fff}
 .main.wide{max-width:1500px}
+.main.wide.mid{max-width:1280px}
+.tc>.card{margin-bottom:12px}
+@media (min-width:900px){
+  #myteam .tw2{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+  #myteam .tc>.card:last-child{margin-bottom:0}
+  #research .rs{display:block;column-count:2;column-gap:12px}
+  #research .rs>.card{display:inline-block;width:100%;break-inside:avoid;margin-bottom:12px;vertical-align:top}
+  #research .rs .tm{grid-template-columns:1fr;gap:8px;padding:12px 14px}
+  #research .rs .tm.hd{padding:0 14px 4px}
+  #research .rs .tm.hd>span{display:none}
+  #research .rs .tm .wk{grid-template-columns:repeat(7,1fr);gap:5px}
+}
 .main{max-width:1100px;margin:0 auto;padding:12px;position:relative;touch-action:pan-y pinch-zoom}
 .bwrap,.hwrap,.pos{touch-action:pan-x pan-y}
 .hide{display:none}
@@ -1300,7 +1312,7 @@ td.o{font-weight:700}
 <div class="ctl">
 <div class="sw"><input id="q" type="search" placeholder="Search a player or team" autocomplete="off"><button id="qclr" class="clr" type="button" aria-label="Clear search" style="display:none">×</button></div>
 <div class="seg"><button id="tabL" class="on">Leaders</button><button id="tabM">My team</button><button id="tabR">Research</button><button id="tabT">Full list</button></div>
-<label class="tg"><input id="qt" type="checkbox" checked> Qualified players only <span id="cnt"></span></label>
+<label class="tg"><input id="qt" type="checkbox" checked> Qualified players only</label>
 </div>
 <div class="pos"><span class="pl">Position</span><label class="pp"><input type="checkbox" value="G"><span>Guard (G)</span></label><label class="pp"><input type="checkbox" value="F"><span>Forward (F)</span></label><label class="pp"><input type="checkbox" value="C"><span>Center (C)</span></label></div>
 <label class="tg" id="prkwrap" style="display:none;margin-top:8px"><input id="prk" type="checkbox"> Re-rank within selected positions</label>
@@ -1619,9 +1631,10 @@ function summary(mine,ilCount){
   h+=posBox(mine);
   h+='<div class="cap">Combined per-game totals</div><div class="tot">'+
     [["ppg","PTS"],["rpg","REB"],["apg","AST"],["spg","STL"],["bpg","BLK"],["tov","TO"]].map(p=>'<div><b>'+tot(p[0])+'</b><small>'+p[1]+'</small></div>').join("")+'</div>';
-  h+='<div class="cap">Average category score (1 to 10)</div><div class="prof">'+
+  h+='</section>';
+  const prof='<section class="card"><div class="ch"><span class="em">📊</span><span class="ttl">Category strengths</span><span class="ct">average score, 1 to 10</span></div><div class="prof" style="padding-top:8px">'+
     CATS.map(c=>{const a=avg(c);return '<div class="br avg"><span>'+c[3]+' '+c[1]+'</span><span class="bt"><i style="width:'+(a*10)+'%;background:'+hue(a)+'"></i></span><span class="bs">'+a.toFixed(1)+'</span></div>';}).join("")+'</div></section>';
-  return h;
+  return {a:h,b:prof};
 }
 function shell(id,head,body,nameW){
   const st='style="min-width:'+tableW(nameW)+'px;width:100%"';
@@ -1653,12 +1666,13 @@ function renderTeam(){
   if(!team.length){
     h+='<section class="card"><div class="empty">Your team is empty. Type a player or a team (try “Lakers”) in the search box above, then tap ☆ next to a player to add them.</div></section>';
   }else{
-    if(mine.length)h+=summary(mine,onIL.length);
-    else if(all.length)h+='<section class="card"><div class="empty">All of your players are on the injured list, so there are no team totals yet.</div></section>';
-    h+=injuryCard(all);
+    let top="";
+    if(mine.length){const sm=summary(mine,onIL.length);top='<div class="tc">'+sm.a+'</div><div class="tc">'+injuryCard(all)+sm.b+'</div>';}
+    else if(all.length)top='<div class="tc"><section class="card"><div class="empty">All of your players are on the injured list, so there are no team totals yet.</div></section></div><div class="tc">'+injuryCard(all)+'</div>';
+    if(top)h+='<div class="tw2">'+top+'</div>';
     if(all.length){
       const head='<tr><th class="pk"></th>'+getCols().map(c=>'<th data-tsort="'+c[0]+'">'+c[1]+(c[0]===tkey?(tdir<0?" ▼":" ▲"):"")+'</th>').join("")+'</tr>';
-      const ilb=r=>'<button class="ilb'+(IL.has(r.id)?' on':'')+'" data-il="'+r.id+'" title="Move to or from the injured list">IL</button>';
+      const ilb=r=>(IL.has(r.id)||(isCur()&&INJ[r.id]&&INJ[r.id].s))?'<button class="ilb'+(IL.has(r.id)?' on':'')+'" data-il="'+r.id+'" title="Move to or from the injured list">IL</button>':'';
       let body=mine.map(r=>trow(r,ilb(r),"")).join("");
       if(onIL.length)body+='<tr class="ilh"><td colspan="'+(getCols().length+1)+'">🩹 Injured list · not counted in your team totals</td></tr>'+onIL.map(r=>trow(r,ilb(r),"il")).join("");
       h+=shell("mt",head,body,window.innerWidth<700?156:undefined);
@@ -1990,13 +2004,13 @@ function setView(v,skip){
   view=v;
   Object.keys(PID).forEach(k=>{const el=$(PID[k]);el.classList.toggle("hide",k!==v);el.classList.remove("park");});
   document.querySelector(".main").classList.toggle("wide",v==="T"||v==="M");
+  document.querySelector(".main").classList.toggle("mid",v==="M");
   $("tabL").classList.toggle("on",v==="L");$("tabM").classList.toggle("on",v==="M");$("tabR").classList.toggle("on",v==="R");$("tabT").classList.toggle("on",v==="T");
   $("q").placeholder=HOLD[v];
   if(skip)chrome();else draw();
 }
 function chrome(){
   $("qclr").style.display=$("q").value?"":"none";
-  $("cnt").textContent="("+cur().length+")";
   $("prkwrap").style.display=posSel().length?"":"none";
 }
 /* the page next to the one you're on is drawn in advance, so swiping to it is smooth */
