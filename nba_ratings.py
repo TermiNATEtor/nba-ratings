@@ -1312,7 +1312,7 @@ td.o{font-weight:700}
 <div class="ctl">
 <div class="sw"><input id="q" type="search" placeholder="Search a player or team" autocomplete="off"><button id="qclr" class="clr" type="button" aria-label="Clear search" style="display:none">×</button></div>
 <div class="seg"><button id="tabL" class="on">Leaders</button><button id="tabM">My team</button><button id="tabR">Research</button><button id="tabT">Full list</button></div>
-<label class="tg"><input id="qt" type="checkbox" checked> Qualified players only</label>
+<label class="tg"><input id="qt" type="checkbox" checked> Qualified players only <span id="cnt"></span></label>
 </div>
 <div class="pos"><span class="pl">Position</span><label class="pp"><input type="checkbox" value="G"><span>Guard (G)</span></label><label class="pp"><input type="checkbox" value="F"><span>Forward (F)</span></label><label class="pp"><input type="checkbox" value="C"><span>Center (C)</span></label></div>
 <label class="tg" id="prkwrap" style="display:none;margin-top:8px"><input id="prk" type="checkbox"> Re-rank within selected positions</label>
@@ -1588,7 +1588,7 @@ function renderTable(){
   document.querySelectorAll("#h th[data-k]").forEach(t=>t.onclick=()=>{const k=t.dataset.k;if(k===key)dir=-dir;else{key=k;dir=(k==="name"||k==="team")?1:-1;}renderTable();});
   const nq=norm($("q").value.trim());
   const rows=pool().filter(r=>tText(r).includes(nq)).sort((a,b)=>cmp(a,b)*dir);
-  $("b").innerHTML=rows.map(trow).join("");
+  $("b").innerHTML=rows.map(r=>trow(r)).join("");
 }
 
 /* ---------- My team ---------- */
@@ -2011,6 +2011,7 @@ function setView(v,skip){
 }
 function chrome(){
   $("qclr").style.display=$("q").value?"":"none";
+  $("cnt").textContent="("+cur().length+")";
   $("prkwrap").style.display=posSel().length?"":"none";
 }
 /* the page next to the one you're on is drawn in advance, so swiping to it is smooth */
