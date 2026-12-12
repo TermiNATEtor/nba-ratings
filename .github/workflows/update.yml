@@ -2,8 +2,8 @@ name: Update ratings
 
 on:
   schedule:
-    - cron: "0 11 * * *"
-  workflow_dispatch:
+    - cron: '17 4 * * *'
+      timezone: 'America/Toronto'
 
 permissions:
   contents: write
