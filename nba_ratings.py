@@ -1205,7 +1205,7 @@ td.o{font-weight:700}
 .foot{max-width:1100px;margin:0 auto;padding:6px 14px 28px;color:var(--muted);font-size:12px}
 .ov{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-end;justify-content:center;z-index:50}
 .ov.show{display:flex}
-.sheet{position:relative;background:var(--card);width:100%;max-width:520px;max-height:90vh;overflow:auto;border-radius:20px 20px 0 0;padding:18px 16px 22px}
+.sheet{position:relative;background:var(--card);width:100%;max-width:520px;max-height:90vh;overflow:auto;overscroll-behavior:contain;border-radius:20px 20px 0 0;padding:18px 16px 22px}
 @media (min-width:600px){.ov{align-items:center}.sheet{border-radius:20px}}
 .x{position:absolute;top:8px;right:10px;border:0;background:var(--head);color:var(--fg);width:32px;height:32px;border-radius:50%;font-size:20px;cursor:pointer;line-height:1}
 .shh{display:flex;align-items:center;gap:12px;margin-bottom:12px;padding-right:34px}
@@ -1849,6 +1849,42 @@ function openPlayer(id){
   $("sheet").innerHTML=h;$("ov").classList.add("show");$("sheet").scrollTop=keep;
 }
 const closeSheet=()=>$("ov").classList.remove("show");
+
+/* ---------- swipe down on the player card to close it (phones) ---------- */
+(function(){
+  const box=$("sheet");
+  let s=null;
+  const back=()=>{box.style.transition="transform 200ms ease";box.style.transform="";};
+  box.addEventListener("touchstart",e=>{
+    s=null;
+    if(e.touches.length>1||box.scrollTop>0){back();return;}   // only when the card is at its top
+    const t=e.touches[0];
+    s={x:t.clientX,y:t.clientY,drag:false,ly:t.clientY,lt:Date.now(),v:0};
+  },{passive:true});
+  box.addEventListener("touchmove",e=>{
+    if(!s)return;
+    const t=e.touches[0], dx=t.clientX-s.x, dy=t.clientY-s.y;
+    if(!s.drag){
+      if(dy<=0||Math.abs(dx)>dy){if(Math.abs(dx)>8||Math.abs(dy)>8)s=null;return;}
+      if(e.cancelable)e.preventDefault();
+      if(dy<8)return;
+      s.drag=true;box.style.transition="none";
+    }
+    if(e.cancelable)e.preventDefault();
+    const now=Date.now();s.v=(t.clientY-s.ly)/Math.max(1,now-s.lt);s.ly=t.clientY;s.lt=now;
+    box.style.transform="translateY("+Math.max(0,dy)+"px)";
+  },{passive:false});
+  box.addEventListener("touchend",e=>{
+    if(!s||!s.drag){s=null;return;}
+    const dy=e.changedTouches[0].clientY-s.y;
+    const close=dy>0&&(dy>110||(s.v>0.5&&Date.now()-s.lt<100));   // a long pull, or a quick flick
+    s=null;
+    if(!close){back();return;}
+    box.style.transition="transform 180ms ease-in";box.style.transform="translateY(100vh)";
+    setTimeout(()=>{closeSheet();box.style.cssText="";},180);
+  },{passive:true});
+  box.addEventListener("touchcancel",()=>{s=null;back();});
+})();
 
 /* ---------- custom panel: categories, weights, saved setups ---------- */
 const BUILTIN=[["Equal (default)",{}],["Scoring",{ppg:10,rpg:4,apg:4,spg:3,bpg:3,fgp:7,ftp:6,tpp:7,dur:5,tov:3}],["Big man",{ppg:6,rpg:10,apg:2,spg:3,bpg:10,fgp:8,ftp:2,tpp:1,dur:5,tov:4}],["Guard",{ppg:7,rpg:2,apg:10,spg:9,bpg:1,fgp:4,ftp:6,tpp:9,dur:5,tov:6}],["Defense",{ppg:3,rpg:8,apg:4,spg:10,bpg:10,fgp:3,ftp:1,tpp:1,dur:5,tov:5}],["Punt FT%",{ftp:0}]];
