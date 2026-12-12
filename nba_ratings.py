@@ -1103,11 +1103,16 @@ details.cd summary{cursor:pointer;font-weight:700;font-size:14px}
 .main.wide{max-width:1500px}
 .main.wide.mid{max-width:1280px}
 .tc>.card{margin-bottom:12px}
+@media (max-width:899px){   /* phones: one column, with the injury report after category strengths */
+  #myteam .tw2{display:flex;flex-direction:column}
+  #myteam .tw2>.tc{display:contents}
+  #myteam .tw2 .icard{order:1}
+}
 @media (min-width:900px){
   #myteam .tw2{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
   #myteam .tc>.card:last-child{margin-bottom:0}
-  #research .rs{display:block;column-count:2;column-gap:12px}
-  #research .rs>.card{display:inline-block;width:100%;break-inside:avoid;margin-bottom:12px;vertical-align:top}
+  #research .rs{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+  #research .rs>.tc{display:flex;flex-direction:column;gap:12px;min-width:0}
   #research .rs .tm{grid-template-columns:1fr;gap:8px;padding:12px 14px}
   #research .rs .tm.hd{padding:0 14px 4px}
   #research .rs .tm.hd>span{display:none}
@@ -1178,6 +1183,9 @@ th{background:var(--head);position:sticky;top:0;cursor:pointer;user-select:none;
 .ilb.on{background:#dc2626;border-color:#dc2626;color:#fff}
 .ilb.lg{font-size:12px;padding:6px 10px;border-radius:10px;margin-left:6px;white-space:nowrap}
 tr.il td{opacity:.55}
+/* the name column stays solid (so scrolled numbers can't show through); only what's inside it fades */
+tr.il td.nmc{opacity:1}
+tr.il td.nmc>*{opacity:.55}
 @media (max-width:700px){#mtb .st{display:none}}
 tr.ilh td{text-align:left;font-size:12px;font-weight:700;color:var(--muted);background:var(--head);padding:6px 10px;position:static;border-right:0;opacity:1}
 th:first-child,td:first-child{padding:4px 6px}
@@ -1220,6 +1228,8 @@ td.o{font-weight:700}
 .addbtn{display:block;width:100%;margin:0 0 12px;padding:10px;border-radius:12px;border:1px solid var(--accent);background:none;color:var(--accent2);font-weight:700;font-size:14px;cursor:pointer}
 .addbtn:hover{background:var(--head)}
 .abr{display:flex;gap:8px;margin:0 0 12px}
+.tsel{margin-left:auto;max-width:45%;font-size:16px;font-weight:600;padding:4px 8px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+.tbar{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
 .abr .addbtn{flex:1;width:auto;margin:0;padding:7px 6px;font-size:13px}
 .br{display:grid;grid-template-columns:128px 1fr 24px 54px;gap:8px;align-items:center;padding:5px 0;font-size:14px}
 .br.avg{grid-template-columns:128px 1fr 40px}
@@ -1276,6 +1286,14 @@ td.o{font-weight:700}
 .dc small.sc.l{color:#dc2626}
 @media (max-width:560px){.tm{grid-template-columns:1fr;gap:8px;padding:12px 14px}.tm.hd{padding:0 14px 4px}.tm.hd>span{display:none}.tm .wk{grid-template-columns:repeat(7,1fr);gap:5px}.dc small.sc{font-size:9px;letter-spacing:-.3px}}
 .rs{display:grid;gap:12px}
+.rs>.tc>.card{margin-bottom:0}
+@media (max-width:899px){   /* phones: one column, with hot and cold last */
+  .rs>.tc{display:contents}
+  .rs .fcard{order:1}
+  .rs.v-ccard .card:not(.ccard),.rs.v-scard .card:not(.scard),.rs.v-wcard .card:not(.wcard),.rs.v-fcard .card:not(.fcard){display:none}
+}
+.rtabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+@media (min-width:900px){.rtabs{display:none}}
 .cin{padding:6px 14px 8px}
 .cin input{width:100%;padding:9px 38px 9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-size:16px;outline:none}
 #cres .row{padding:6px 4px}
@@ -1418,15 +1436,55 @@ function restorePos(){try{const s=JSON.parse(localStorage.getItem(PK)||"[]");doc
 function savePos(){try{localStorage.setItem(PK,JSON.stringify(posSel()));localStorage.setItem(PRK,$("prk").checked?"1":"0");}catch(e){}}
 
 /* ---------- my team (saved in this browser) ---------- */
-const SK="nba_myteam_v1";
-function loadTeam(){try{const t=JSON.parse(localStorage.getItem(SK)||"[]");return Array.isArray(t)?t.map(String):[];}catch(e){return [];}}
-let team=loadTeam();
-function saveTeam(){try{localStorage.setItem(SK,JSON.stringify(team));}catch(e){}}
+/* several teams, saved as {cur: which one is open, list: [{name, p: players, il: injured list, tk: taken in that league}]} */
+const TMS="nba_teams_v1", MAXT=10;
+function loadTeams(){
+  const ids=a=>Array.isArray(a)?a.map(String):[];
+  const d=loadJ(TMS,null);
+  if(d&&Array.isArray(d.list)&&d.list.length)
+  {
+    // the old shared "taken" list moves to your first team
+    const old=d.list.some(t=>t.tk)?[]:ids(loadJ("nba_taken_v1",[]));
+    return {cur:d.list[d.cur]?d.cur:0,list:d.list.map((t,i)=>({name:String(t.name||"Team "+(i+1)),p:ids(t.p),il:ids(t.il),tk:i===0&&!t.tk?old:ids(t.tk)}))};
+  }
+  // first time: your old single team becomes Team 1
+  return {cur:0,list:[{name:"Team 1",p:ids(loadJ("nba_myteam_v1",[])),il:ids(loadJ("nba_il_v1",[])),tk:ids(loadJ("nba_taken_v1",[]))}]};
+}
+let TS=loadTeams(), team, IL, TAKEN;
+function useTeam(){const t=TS.list[TS.cur];team=t.p;IL=new Set(t.il.filter(id=>team.includes(id)));TAKEN=new Set(t.tk);}
+function saveTeam(){const t=TS.list[TS.cur];t.p=team;t.il=[...IL];t.tk=[...TAKEN];try{localStorage.setItem(TMS,JSON.stringify(TS));}catch(e){}}
+useTeam();
+const teamName=()=>TS.list[TS.cur].name;
+const askName=(msg,def)=>(window.prompt(msg,def)||"").trim().slice(0,20);
+function teamAction(what){
+  if(what==="new"){
+    if(TS.list.length>=MAXT)return;
+    const n=askName("Name your new team","Team "+(TS.list.length+1));
+    if(!n)return;
+    TS.list.push({name:n,p:[],il:[],tk:[]});TS.cur=TS.list.length-1;useTeam();
+  }else if(what==="ren"){
+    const n=askName("Rename this team",teamName());
+    if(!n)return;
+    TS.list[TS.cur].name=n;
+  }else if(what==="del"){
+    if(TS.list.length<2||!window.confirm("Delete “"+teamName()+"”? This can’t be undone."))return;
+    TS.list.splice(TS.cur,1);TS.cur=Math.max(0,TS.cur-1);useTeam();
+  }else{
+    if(!TS.list[+what])return;
+    TS.cur=+what;useTeam();
+  }
+  saveTeam();draw();
+}
+function teamBar(){
+  let h='<div class="tbar">'+TS.list.map((t,i)=>'<button class="pill'+(i===TS.cur?' on':'')+'" data-tm="'+i+'">'+esc(t.name)+'</button>').join("");
+  if(TS.list.length<MAXT)h+='<button class="pill" data-tm="new">＋ New team</button>';
+  h+='</div><div class="tbar"><button class="lnk" data-tm="ren">Rename</button>';
+  if(TS.list.length>1)h+='<button class="lnk" data-tm="del">Delete team</button>';
+  return h+'</div>';
+}
 const inTeam=id=>team.includes(id);
 function toggleTeam(id){team=inTeam(id)?team.filter(x=>x!==id):[...team,id];if(!team.includes(id)&&IL.has(id)){IL.delete(id);saveIL();}saveTeam();}
-let IL=new Set(loadJ("nba_il_v1",[]).map(String));
-IL.forEach(id=>{if(!team.includes(id))IL.delete(id);});
-function saveIL(){try{localStorage.setItem("nba_il_v1",JSON.stringify([...IL]));}catch(e){}}
+function saveIL(){saveTeam();}
 const star=id=>'<button class="st'+(inTeam(id)?' on':'')+'" data-st="'+id+'" aria-label="Add or remove from my team">'+(inTeam(id)?'★':'☆')+'</button>';
 
 function avFail(img){const s=img.parentNode;s.classList.add("ini");s.textContent=s.dataset.ini;}
@@ -1626,7 +1684,7 @@ function summary(mine,ilCount){
   const lab=o=>o.c[3]+" "+o.c[1];
   const best=ranked.slice(0,2).map(lab).join(", "), worst=ranked.slice(-2).reverse().map(lab).join(", ");
   const tot=k=>mine.reduce((s,r)=>s+(r.n[k]||0),0).toFixed(1);
-  let h='<section class="card"><div class="ch"><span class="em">⭐</span>My team<span class="ct">'+n+' player'+(n===1?"":"s")+(ilCount?' · '+ilCount+' on IL':'')+'</span></div>';
+  let h='<section class="card"><div class="ch"><span class="em">⭐</span><span class="ttl">'+esc(teamName())+'</span><span class="ct">'+n+' player'+(n===1?"":"s")+(ilCount?' · '+ilCount+' on IL':'')+'</span></div>';
   h+='<div class="lead static"><div class="nm"><b>Average overall</b><small>Strongest: '+best+'<br>Weakest: '+worst+'</small></div><div class="big">'+avgO+'<small>/100</small></div></div>';
   h+=posBox(mine);
   h+='<div class="cap">Combined per-game totals</div><div class="tot">'+
@@ -1645,7 +1703,7 @@ let tkey="overall", tdir=-1;
 function injuryCard(all){
   const hurt=isCur()?all.filter(r=>INJ[r.id]&&INJ[r.id].s):[];
   if(!hurt.length)return "";
-  let h='<section class="card"><div class="ch"><span class="em">🩺</span><span class="ttl">Injury report</span><span class="ct">'+hurt.length+' of your players</span></div>';
+  let h='<section class="card icard"><div class="ch"><span class="em">🩺</span><span class="ttl">Injury report</span><span class="ct">'+hurt.length+' of your players</span></div>';
   hurt.forEach(r=>{
     const i=INJ[r.id], on=IL.has(r.id);
     h+='<div class="row" data-id="'+r.id+'">'+av(r,40)+'<span class="nm" style="white-space:normal">'+esc(r.name)+'<small>'+ib(r.id)+sub(r)+'</small><span class="fl">'+esc(i.s+(i.d?": "+i.d:""))+'</span></span><button class="ilb lg'+(on?' on':'')+'" data-il="'+r.id+'">'+(on?"On IL · undo":"Move to IL")+'</button></div>';
@@ -1661,13 +1719,13 @@ function renderTeam(){
   const all=team.map(id=>byId[id]).filter(Boolean);
   const mine=all.filter(r=>!IL.has(r.id)).sort(sorter), onIL=all.filter(r=>IL.has(r.id)).sort(sorter);
   const missing=team.filter(id=>!byId[id]).length;
-  let h="";
-  if(q)h+='<div class="cap" style="margin-left:2px">Tap ☆ to add players to your team</div>'+searchHTML(q)+'<div style="height:12px"></div>';
+  let h=teamBar();
+  if(q)h+='<div class="cap" style="margin-left:2px">Tap ☆ to add players to '+esc(teamName())+'</div>'+searchHTML(q)+'<div style="height:12px"></div>';
   if(!team.length){
-    h+='<section class="card"><div class="empty">Your team is empty. Type a player or a team (try “Lakers”) in the search box above, then tap ☆ next to a player to add them.</div></section>';
+    h+='<section class="card"><div class="empty">This team is empty. Type a player or a team (try “Lakers”) in the search box above, then tap ☆ next to a player to add them.</div></section>';
   }else{
     let top="";
-    if(mine.length){const sm=summary(mine,onIL.length);top='<div class="tc">'+sm.a+'</div><div class="tc">'+injuryCard(all)+sm.b+'</div>';}
+    if(mine.length){const sm=summary(mine,onIL.length);top='<div class="tc">'+sm.a+injuryCard(all)+'</div><div class="tc">'+sm.b+'</div>';}
     else if(all.length)top='<div class="tc"><section class="card"><div class="empty">All of your players are on the injured list, so there are no team totals yet.</div></section></div><div class="tc">'+injuryCard(all)+'</div>';
     if(top)h+='<div class="tw2">'+top+'</div>';
     if(all.length){
@@ -1678,7 +1736,7 @@ function renderTeam(){
       h+=shell("mt",head,body,window.innerWidth<700?156:undefined);
     }
     if(missing)h+='<p class="note">'+missing+' saved player'+(missing===1?" isn’t":"s aren’t")+' rated in this view (not qualified, or not in the data). Turn off “Qualified players only” to see them.</p>';
-    h+='<p class="note">Your team is saved in this browser on this device. Ratings update every night.</p>';
+    h+='<p class="note">Your teams are saved in this browser on this device. Ratings update every night.</p>';
   }
   $("myteam").innerHTML=h;
   syncShell("mt");
@@ -1714,7 +1772,7 @@ function cmpTable(rows){
   return h+'</div>';
 }
 function weekCard(){
-  let h='<section class="card"><div class="ch"><span class="em">📅</span>Games this week</div>';
+  let h='<section class="card wcard"><div class="ch"><span class="em">📅</span>Games this week</div>';
   if(!isCur())return h+'<div class="empty">Games this week is for the current season. Switch the season at the top of the page.</div></section>';
   if(!SCHED.length||!Object.keys(SCHED[wk].teams).length)return h+'<div class="empty">The schedule isn’t available yet. It will appear after the next update.</div></section>';
   const w=SCHED[wk];
@@ -1733,7 +1791,7 @@ function frow(x){
   return '<div class="row" data-id="'+r.id+'">'+av(r,36)+'<span class="nm">'+esc(r.name)+'<small>'+ib(r.id)+sub(r)+'</small><span class="fl">'+a[0]+' pts · '+a[1]+' reb · '+a[2]+' ast</span></span><span class="val '+(x.f.d>0?"up":"dn")+'">'+(x.f.d>0?"+":"")+x.f.d+'</span>'+star(r.id)+'</div>';
 }
 function formCard(){
-  let h='<section class="card"><div class="ch"><span class="em">🌡️</span>Hot and cold (last 5 games)</div>';
+  let h='<section class="card fcard"><div class="ch"><span class="em">🌡️</span>Hot and cold (last 5 games)</div>';
   if(!isCur())return h+'<div class="empty">Hot and cold is for the current season. Switch the season at the top of the page.</div></section>';
   const byId={};pool().forEach(r=>{byId[r.id]=r;});
   const list=Object.keys(FORM).filter(id=>byId[id]).map(id=>({r:byId[id],f:FORM[id]}));
@@ -1746,8 +1804,8 @@ function formCard(){
 }
 /* ---------- Streaming helper: best pickups by schedule, hiding players already taken ---------- */
 function loadJ(k,d){try{const v=JSON.parse(localStorage.getItem(k)||"null");return v==null?d:v;}catch(e){return d;}}
-let TAKEN=new Set(loadJ("nba_taken_v1",[]).map(String)), SO=Object.assign({min:3,hideTaken:true,hideOut:true},loadJ("nba_stream_v1",{})), streamAll=false;
-function saveTaken(){try{localStorage.setItem("nba_taken_v1",JSON.stringify([...TAKEN]));}catch(e){}}
+let SO=Object.assign({min:3,hideTaken:true,hideOut:true},loadJ("nba_stream_v1",{})), streamAll=false;
+function saveTaken(){saveTeam();}
 function saveSO(){try{localStorage.setItem("nba_stream_v1",JSON.stringify(SO));}catch(e){}}
 const tkBtn=id=>team.includes(id)?'<span class="tkm" title="On your team">★</span>':'<button class="tkb'+(TAKEN.has(id)?' on':'')+'" data-tk="'+id+'" aria-label="Mark taken or available" title="'+(TAKEN.has(id)?"Taken in your league (tap to undo)":"Tap to mark as taken in your league")+'">'+(TAKEN.has(id)?'✅':'🚫')+'</button>';
 function takenSearch(v){
@@ -1766,14 +1824,14 @@ function teamGames(r){
   return {n:arr.filter(x=>x).length,left:arr.filter(x=>x&&x.s===1).length,list:list};
 }
 function streamCard(){
-  let h='<section class="card"><div class="ch"><span class="em">🎯</span><span class="ttl">Streaming helper</span><span class="ct">pickups by schedule</span></div>';
+  let h='<section class="card scard"><div class="ch"><span class="em">🎯</span><span class="ttl">Streaming helper</span><select id="stm" class="tsel" aria-label="Team or league">'+TS.list.map((t,i)=>'<option value="'+i+'"'+(i===TS.cur?' selected':'')+'>'+esc(t.name)+'</option>').join("")+'</select></div>';
   if(!isCur())return h+'<div class="empty">The streaming helper is for the current season. Switch the season at the top of the page.</div></section>';
   if(!SCHED.length||!Object.keys(SCHED[wk].teams).length)return h+'<div class="empty">The schedule isn’t available yet. It will appear after the next update.</div></section>';
   h+='<div class="mini">'+SCHED.map((x,i)=>'<button class="pill'+(i===wk?' on':'')+'" data-wk="'+i+'">'+(i===0?"This week":"Next week")+'</button>').join("")+'</div>';
   h+='<div class="mini" style="align-items:center"><span class="cap" style="margin:0">'+(wk===0?"Games left, at least:":"Games, at least:")+'</span>'+[2,3,4].map(n=>'<button class="pill'+(SO.min===n?' on':'')+'" data-sm="'+n+'">'+n+'</button>').join("")+'</div>';
   h+='<div class="opts"><label><input type="checkbox" data-so="hideTaken"'+(SO.hideTaken?' checked':'')+'> Hide players already taken</label><label><input type="checkbox" data-so="hideOut"'+(SO.hideOut?' checked':'')+'> Hide players who are OUT</label></div>';
   h+='<div class="cin"><div class="sw"><input id="tq" type="search" placeholder="Mark players taken in your league" autocomplete="off"><button class="clr" type="button" data-clr="tq" aria-label="Clear search" style="display:none">×</button></div><div id="tres"></div></div>';
-  h+='<div class="cap">'+TAKEN.size+' marked taken'+(TAKEN.size?' · <button class="lnk" id="tclear">Clear all</button>':'')+' · players on My team count as taken</div>';
+  h+='<div class="cap">'+TAKEN.size+' marked taken in '+esc(teamName())+'’s league'+(TAKEN.size?' · <button class="lnk" id="tclear">Clear all</button>':'')+' · players on your selected team count as taken</div>';
   const mine=new Set(team), isT=id=>TAKEN.has(id)||mine.has(id);
   let rows=pool().map(r=>({r:r,g:teamGames(r)})).filter(x=>x.g.left>=SO.min);
   if(SO.hideOut)rows=rows.filter(x=>!(INJ[x.r.id]&&ibt(INJ[x.r.id].s)==="OUT"));
@@ -1788,15 +1846,19 @@ function streamCard(){
   if(rows.length>15)h+='<button class="cf" data-sall="1">'+(streamAll?"Show fewer":"Show more ("+Math.min(rows.length,60)+")")+'</button>';
   return h+'<div class="cap">Players are ranked by your overall rating (with your categories and weights). Tap 🚫 to mark someone as taken in your league; they disappear from this list.</div></section>';
 }
+/* phones: show one Research section at a time (or all of them) */
+let rsv="ccard";
+const RSV=[["ccard","Compare"],["scard","Streaming"],["wcard","Games this week"],["fcard","Hot and cold"],["all","All"]];
+const rsTabs=()=>'<div class="rtabs">'+RSV.map(x=>'<button class="pill'+(x[0]===rsv?' on':'')+'" data-rsv="'+x[0]+'">'+x[1]+'</button>').join("")+'</div>';
 function renderResearch(){
   const q=$("q").value.trim();
   if(q){$("research").innerHTML=searchHTML(q);return;}   // same results as on the Leaders tab
   const prev=$("cq")?$("cq").value:"", prevT=$("tq")?$("tq").value:"";
   const rows=cmpIds.map(findRow).filter(Boolean);
-  let c='<section class="card"><div class="ch"><span class="em">⚖️</span>Compare players<span class="ct">up to 3</span></div><div class="cin"><div class="sw"><input id="cq" type="search" placeholder="Search a player to add" autocomplete="off"><button class="clr" type="button" data-clr="cq" aria-label="Clear search" style="display:none">×</button></div><div id="cres"></div></div>';
+  let c='<section class="card ccard"><div class="ch"><span class="em">⚖️</span>Compare players<span class="ct">up to 3</span></div><div class="cin"><div class="sw"><input id="cq" type="search" placeholder="Search a player to add" autocomplete="off"><button class="clr" type="button" data-clr="cq" aria-label="Clear search" style="display:none">×</button></div><div id="cres"></div></div>';
   c+=rows.length?cmpTable(rows)+(rows.length<2?'<div class="cap">Add one more player to compare.</div>':''):'<div class="empty">Search above to pick two or three players.</div>';
   c+='</section>';
-  $("research").innerHTML='<div class="rs">'+streamCard()+c+weekCard()+formCard()+'</div>';
+  $("research").innerHTML=rsTabs()+'<div class="rs v-'+rsv+'"><div class="tc">'+c+streamCard()+formCard()+'</div><div class="tc">'+weekCard()+'</div></div>';
   if(prev){$("cq").value=prev;cmpSearch(prev);}
   if(prevT&&$("tq")){$("tq").value=prevT;takenSearch(prevT);}
 }
@@ -1841,7 +1903,7 @@ function openPlayer(id){
   const ij=isCur()?INJ[r.id]:null;
   h+='<div class="shh">'+av(r,72)+'<div><div class="shn">'+esc(r.name)+'</div><div class="shs">'+esc(tName(r))+(r.pos?" · "+esc(r.pos):"")+' · '+r.mpg+' MPG · '+r.gp+' GP</div>'+(dl?'<div class="shs">'+dl.slice(3)+'</div>':'')+'</div><div class="shov">'+r.overall+'<small>of 100</small></div></div>';
   if(ij&&ij.s)h+='<div class="inj">'+ib(r.id)+esc(ij.s+(ij.d?": "+ij.d:""))+'</div>';
-  h+='<div class="abr"><button class="addbtn" data-st="'+r.id+'">'+(inTeam(r.id)?"★ On my team":"☆ Add to my team")+'</button><button class="addbtn" data-cmpopen="'+r.id+'">⚖️ Compare players</button></div>';
+  h+='<div class="abr"><button class="addbtn" data-st="'+r.id+'">'+(inTeam(r.id)?"★ On ":"☆ Add to ")+(TS.list.length>1?esc(teamName()):"my team")+'</button><button class="addbtn" data-cmpopen="'+r.id+'">⚖️ Compare players</button></div>';
   CATS.forEach(c=>{const sc=r.s[c[0]];
     h+='<div class="br"><span>'+c[3]+' '+c[1]+'</span><span class="bt"><i style="width:'+(sc*10)+'%;background:'+hue(sc)+'"></i></span><span class="bs">'+sc+'</span><span class="bv">'+r.v[c[0]]+'</span></div>';});
   h+=recentHTML(r);
@@ -2100,6 +2162,10 @@ document.addEventListener("click",e=>{
   if(e.target.id==="catreset"){setSetup(DEFAULT_SEL,W);return;}
   if(e.target.id==="wreset"){W=defaultW();saveW();afterSetup();return;}
   if(e.target.id==="wov"||e.target.id==="wcl"||e.target.id==="wdone"){closeWeights();return;}
+  const rv=e.target.closest("[data-rsv]");
+  if(rv){rsv=rv.dataset.rsv;renderResearch();return;}
+  const tm=e.target.closest("[data-tm]");
+  if(tm){teamAction(tm.dataset.tm);return;}
   const tmb=e.target.closest("[data-team]");
   if(tmb){$("q").value=tmb.dataset.team;setView("L");window.scrollTo(0,0);return;}
   if(e.target.closest("[data-tall]")){teamsAll=!teamsAll;draw();return;}
@@ -2109,7 +2175,7 @@ document.addEventListener("click",e=>{
   const ca=e.target.closest("[data-cmp]");
   if(ca){addCmp(ca.dataset.cmp);if($("cq"))$("cq").value="";renderResearch();return;}
   const co=e.target.closest("[data-cmpopen]");
-  if(co){addCmp(co.dataset.cmpopen);closeSheet();$("q").value="";setView("R");window.scrollTo(0,0);return;}
+  if(co){addCmp(co.dataset.cmpopen);if(rsv!=="all")rsv="ccard";closeSheet();$("q").value="";setView("R");window.scrollTo(0,0);return;}
   const tb=e.target.closest("[data-tr]");
   if(tb){trend=tb.dataset.tr;try{localStorage.setItem("nba_trend_v1",trend);}catch(x){}pickBase();updateNote();draw();return;}
   const wb=e.target.closest("[data-wk]");
@@ -2136,6 +2202,7 @@ document.addEventListener("input",e=>{
 });
 document.addEventListener("input",e=>{if(e.target.id==="tq")takenSearch(e.target.value);});
 document.addEventListener("change",e=>{
+  if(e.target.id==="stm"){teamAction(e.target.value);return;}
   const so=e.target.dataset&&e.target.dataset.so;
   if(so){SO[so]=e.target.checked;saveSO();renderResearch();return;}
   const ck=e.target.dataset&&e.target.dataset.ck;
